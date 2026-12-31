@@ -1935,6 +1935,37 @@ export async function mockInvoke(cmd, args = {}) {
       cloudEmitChanged();
       return cloudLinkView(link);
     }
+    case "update_check": {
+      const on = (() => {
+        try { return localStorage.getItem("fable.demoUpdate") === "1"; } catch { return false; }
+      })();
+      if (!on) return null;
+      return {
+        version: "0.2.0",
+        currentVersion: "0.1.0",
+        notes: "What's new in Fable Servers 0.2.0\n\n• Standalone executables for Linux and Windows (no installers)\n• Built-in signed automatic updates\n• Fable Cloud sync with shared workspaces and hosting leases\n• Singleplayer world checkout & check-in\n• Various fixes and polish",
+        date: nowIso(),
+        sizeBytes: 24 * 1024 * 1024,
+      };
+    }
+    case "update_install": {
+      const total = 24 * 1024 * 1024;
+      const chunks = 12;
+      for (let i = 1; i <= chunks; i++) {
+        const downloaded = Math.round((total * i) / chunks);
+        emit("update-progress", {
+          phase: "downloading",
+          downloaded,
+          total,
+          progress: Math.round((i / chunks) * 100),
+          message: "Downloading update…",
+        });
+        await sleep(90);
+      }
+      emit("update-progress", { phase: "installed", downloaded: total, total, progress: 100, message: "Update installed — restarting…" });
+      await sleep(120);
+      return { version: "0.2.0", restartHandled: false };
+    }
     case "cloud_simulate_conflict": {
       const link = cloudLinks.find((l) => l.serverId === args.serverId);
       if (!link) fail("This server is not linked to the cloud.");

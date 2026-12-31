@@ -10,15 +10,15 @@ permissions:
 
 jobs:
   build:
-    name: Build (${{ matrix.platform }})
+    name: Build ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: ubuntu-22.04
-            args: ""
+            key: linux-x86_64
           - platform: windows-latest
-            args: ""
+            key: windows-x86_64
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout
@@ -32,9 +32,6 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
-            patchelf \
-            libfuse2 \
-            rpm \
             libxdo-dev \
             libssl-dev
 
@@ -55,30 +52,109 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build and upload Tauri bundles
-        uses: tauri-apps/tauri-action@v0
+      - name: Build and sign standalone executable
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: v__VERSION__
-          releaseName: "Fable Servers v__VERSION__"
-          releaseBody: |
-            Desktop release of Fable Servers v__VERSION__.
+        run: |
+          set -euo pipefail
+          # --no-bundle builds only the executable (no .deb/.rpm/AppImage/MSI/NSIS).
+          npm run tauri -- build --no-bundle
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          PLATFORM="${{ matrix.key }}"
+          if [ "$PLATFORM" = "windows-x86_64" ]; then
+            SRC="src-tauri/target/release/fable-servers.exe"
+            ASSET="Fable.Servers-${VERSION}-${PLATFORM}.exe"
+          else
+            SRC="src-tauri/target/release/fable-servers"
+            ASSET="Fable.Servers-${VERSION}-${PLATFORM}"
+          fi
+          mkdir -p release
+          cp "$SRC" "release/$ASSET"
+          chmod +x "release/$ASSET" 2>/dev/null || true
+          npx tauri signer sign --app-version "$VERSION" "release/$ASSET"
+          echo "Built and signed $ASSET"
+          ls -lh release
 
-            Installed copies check GitHub Releases automatically and show an update popup. Linux AppImage builds update in place; `.deb`/`.rpm` users should install the new package with their package manager (or switch to the AppImage for automatic updates).
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fable-${{ matrix.key }}
+          path: release/*
+          if-no-files-found: error
 
   publish:
     name: Publish release
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Publish draft release (makes latest.json available to the updater)
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download built executables
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate latest.json
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const cfg = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+          const version = cfg.version;
+          const tag = process.env.GITHUB_REF_NAME;
+          const repo = process.env.GITHUB_REPOSITORY;
+          const dir = 'release-assets';
+          const files = fs.readdirSync(dir);
+          const platforms = {};
+          for (const [key, ext] of [['linux-x86_64', ''], ['windows-x86_64', '.exe']]) {
+            const asset = `Fable.Servers-${version}-${key}${ext}`;
+            const sigPath = path.join(dir, asset + '.sig');
+            if (!files.includes(asset) || !fs.existsSync(sigPath)) {
+              console.error(`Missing release asset or signature for ${key}: ${asset}`, files);
+              process.exit(1);
+            }
+            platforms[key] = {
+              signature: fs.readFileSync(sigPath, 'utf8').trim(),
+              url: `https://github.com/${repo}/releases/download/${tag}/${asset}`,
+              size: fs.statSync(path.join(dir, asset)).size,
+            };
+          }
+          const notes = [
+            `Fable Servers ${version}`,
+            '',
+            'Standalone executables for Linux x86_64 and Windows x86_64 — no installers, packages or extraction needed.',
+            '',
+            '• Linux: download the file, make it executable (chmod +x) and run it.',
+            '• Windows: download and run the .exe directly.',
+            '',
+            'Installed copies check this release automatically, verify the signed executable and replace themselves on restart.',
+          ].join('\n');
+          const manifest = {
+            version,
+            notes,
+            pub_date: new Date().toISOString(),
+            platforms,
+          };
+          fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
+          fs.writeFileSync('release-notes.md', notes + '\n');
+          console.log(JSON.stringify(manifest, null, 2));
+          NODE
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "${GITHUB_REF_NAME}" --draft=false --latest
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          FILES=(release-assets/Fable.Servers-* release-assets/latest.json)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "Fable Servers $TAG" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" "${FILES[@]}" --title "Fable Servers $TAG" --notes-file release-notes.md --latest
+          fi

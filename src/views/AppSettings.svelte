@@ -183,7 +183,7 @@
             <span class="badge bg-ink-750 text-slate-400">v{$meta?.version || "0.1.0"}</span>
           </div>
           <p class="text-[11.5px] leading-relaxed text-slate-500">
-            Updates are downloaded from signed GitHub Releases and installed in place. When a new version is published, a popup appears on launch with release notes and an <span class="font-medium text-slate-400">Install &amp; restart</span> button.
+            Fable Servers ships as a single standalone executable per platform. When a new version is published on GitHub Releases, a popup appears on launch with release notes and an <span class="font-medium text-slate-400">Install &amp; restart</span> button; the signed new executable downloads and replaces the current one in place.
           </p>
           <div class="mt-3 flex items-start gap-2 rounded-xl border border-ink-700/70 bg-ink-900/40 px-3 py-2.5 text-[11.5px] leading-relaxed {updateSt.status === 'error' ? 'border-red-500/25 text-red-300' : updateSt.status === 'available' ? 'border-fable-500/25 text-fable-300' : 'text-slate-400'}">
             {#if updateSt.status === "checking" || updateSt.status === "downloading" || updateSt.status === "installing"}
@@ -206,7 +206,7 @@
             {/if}
           </div>
           <p class="mt-2.5 text-[10.5px] leading-relaxed text-slate-600">
-            Linux: AppImage builds update themselves. If you installed the <span class="font-mono">.deb</span>/<span class="font-mono">.rpm</span>, update through your package manager or switch to the AppImage for automatic updates.
+            Keep the executable in a folder your user can write to (for example your home folder or a dedicated apps folder) so it can replace itself. If it is in a read-only location, the update popup explains what to move. Cloud-linked servers must be stopped first so their worlds finish syncing; local servers are stopped and saved automatically before restarting.
           </p>
         </section>
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Bump the app version, commit, tag and push to GitHub.
 # Pushing the tag triggers .github/workflows/release.yml, which builds signed
-# Windows + Linux bundles and publishes latest.json for the in-app updater.
+# standalone executables for Linux and Windows and publishes latest.json for
+# the in-app updater.
 #
 # Usage: scripts/release.sh <version>      e.g. scripts/release.sh 0.1.1
 set -euo pipefail

@@ -71,7 +71,7 @@
           <button class="btn btn-secondary" on:click={dismissUpdate}>Close</button>
           <button class="btn btn-primary" on:click={installUpdate}><RefreshCw size={14} /> Try again</button>
         {:else if busy}
-          <span class="text-[11px] text-slate-500">Keep Fable Servers open while the update downloads.</span>
+          <span class="text-[11px] text-slate-500">Keep Fable Servers open while the new executable downloads and replaces itself.</span>
         {:else}
           <button class="btn btn-secondary" on:click={dismissUpdate}>Later</button>
           <button class="btn btn-primary" on:click={installUpdate}><Download size={14} /> Install &amp; restart</button>

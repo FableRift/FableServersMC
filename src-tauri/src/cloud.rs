@@ -433,6 +433,10 @@ fn load_account(state: &AppState) -> Result<Option<CloudAccount>, String> {
     .ok_or_else(|| "Could not load cloud account".to_string())
 }
 
+pub(crate) fn is_cloud_linked(state: &AppState, server_id: &str) -> bool {
+    matches!(load_link(state, server_id), Ok(Some(_)))
+}
+
 fn require_account(state: &AppState) -> Result<CloudAccount, String> {
     load_account(state)?.ok_or_else(|| {
         "Fable Cloud isn't connected on this PC. Open Cloud sync in the sidebar and create or join a workspace first.".into()

@@ -23,7 +23,7 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 - **Automation** — scheduled backups, restarts, starts, stops and console commands with interval or daily schedules, “Run now”, pause toggles and last-run status.
 - **Launch behaviour** — per-server Java runtime selection, Java requirement checks, Aikar/ZGC/proxy JVM flag presets, custom JVM args, start-with-app and restart-after-crash options.
 - **SQLite persistence** — servers, installed-content manifests, scheduled tasks, backup records and cloud link/account state live in a single normalized SQLite database (`fable.db`) with WAL mode, foreign keys and cascading deletes — not JSON metadata files. Older JSON-based installations are migrated automatically once.
-- **Automatic desktop updates** — signed updater artifacts built on GitHub Actions and published as GitHub Releases. Installed copies check `latest.json` shortly after launch, show a popup with version + release notes and an **Install & restart** button, and Settings → App updates has **Check for updates**.
+- **Automatic desktop updates** — releases are signed standalone executables for Linux and Windows (no `.deb`/`.rpm`/AppImage/installers). Installed copies check `latest.json` shortly after launch, show a popup with version + release notes and an **Install & restart** button, verify the new executable's signature, replace themselves and restart. Settings → App updates has **Check for updates**.
 - **Fable Cloud sync & host hand-off** — optional shared Cloudflare workspace (Worker + D1 + R2) for you and a friend. Download a server on another PC and it stays **forced-synced**: hosting requires internet + a hosting lease, changes upload on stop and periodically while running, conflicts are never overwritten silently, and a world can be checked out for singleplayer play and checked back in.
 - **Local-first, optional cloud** — without a workspace everything is local to your app data folder and no telemetry is sent anywhere. Online calls go directly to the official sources (Mojang, PaperMC, Purpur, Fabric, Quilt, Forge, NeoForge and Modrinth), GitHub Releases for app updates, and your own Cloudflare Worker when you enable Cloud sync.
 
@@ -61,9 +61,10 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 | Icons | lucide-svelte |
 | Markdown | marked + DOMPurify (sanitised Modrinth descriptions/changelogs) |
 | Backend | Rust, Tokio, reqwest (rustls), rusqlite (bundled SQLite), zip, sha2/sha1, sysinfo, chrono, uuid |
-| Native integrations | tauri-plugin-dialog, tauri-plugin-opener, tauri-plugin-updater, tauri-plugin-process |
+| Native integrations | tauri-plugin-dialog, tauri-plugin-opener, tauri-plugin-process (relaunch) |
+| App updater | Custom Rust updater (`src-tauri/src/updater.rs`) + `minisign-verify` / `base64`; signed standalone executables on GitHub Releases |
 | Cloud backend | Cloudflare Worker (TypeScript), D1 (SQLite metadata), R2 (content-addressed blobs + manifests), wrangler |
-| Releases | GitHub Actions (`tauri-apps/tauri-action`), signed updater artifacts, GitHub Releases `latest.json` |
+| Releases | GitHub Actions builds `--no-bundle` executables, signs them with `tauri signer sign`, publishes a GitHub Release with the executables + `latest.json` |
 
 ## Getting started
 
@@ -104,7 +105,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 npm run build
 ```
 
-The Rust unit tests (43 at the time of writing) cover path safety, filename sanitising, ANSI stripping, Java requirements, version comparison, properties parsing/serialising, NeoForge/Forge version mapping, `.mrpack` manifest parsing and loader detection, content compatibility rules, SQLite persistence (round-trips, cascade deletes, no-JSON-metadata assertions, one-time legacy JSON migration), launcher import (Prism/ATLauncher metadata parsing, custom game dirs, loader detection, filename heuristics, client-only/duplicate/wrong-loader classification, jar metadata reading and copy/apply behaviour), existing-server import (log parsing, Paper/Fabric/Forge/NeoForge/proxy detection, `run.sh`/`start.sh` auto-detection, manual startup-script selection and validation, generic-JAR fallback, property updates and recursive folder copy with executable permissions), and cloud snapshot helpers (transient-file exclusions, SHA-256 scanning + hash cache, manifest cache round-trip, launch-script selection).
+The Rust unit tests (45 at the time of writing) cover path safety, filename sanitising, ANSI stripping, Java requirements, version comparison, properties parsing/serialising, NeoForge/Forge version mapping, `.mrpack` manifest parsing and loader detection, content compatibility rules, SQLite persistence (round-trips, cascade deletes, no-JSON-metadata assertions, one-time legacy JSON migration), launcher import (Prism/ATLauncher metadata parsing, custom game dirs, loader detection, filename heuristics, client-only/duplicate/wrong-loader classification, jar metadata reading and copy/apply behaviour), existing-server import (log parsing, Paper/Fabric/Forge/NeoForge/proxy detection, `run.sh`/`start.sh` auto-detection, manual startup-script selection and validation, generic-JAR fallback, property updates and recursive folder copy with executable permissions), cloud snapshot helpers (transient-file exclusions, SHA-256 scanning + hash cache, manifest cache round-trip, launch-script selection), and the executable updater's signature + version-binding verification against a real Tauri-signed fixture.
 
 The Cloudflare Worker has its own end-to-end smoke test that exercises workspaces, invites, blob upload/download, snapshot commits, stale-base conflicts, hosting/edit leases, device revocation and cleanup against `wrangler dev --local`:
 
@@ -161,6 +162,7 @@ The browser preview harness is also used to verify the Cloud page, downloads, ch
 │       ├── properties.rs        # server.properties parsing/writing
 │       ├── backups.rs           # Zip backups, restore, exports, task scheduler
 │       ├── cloud.rs             # Fable Cloud client: workspaces, snapshots, leases, sync, checkout
+│       ├── updater.rs           # Standalone-executable updater: GitHub manifest, download, signature verify, self-replace
 │       ├── util.rs              # Path safety, hashing, downloads, events, versions
 │       └── models.rs            # Shared serde models
 ├── cloudflare/                  # Fable Cloud backend (deploy separately)
@@ -169,7 +171,7 @@ The browser preview harness is also used to verify the Cloud page, downloads, ch
 │   ├── wrangler.toml            # D1 + R2 bindings
 │   ├── setup-cloudflare.sh      # One-time Cloudflare provisioning + deploy script
 │   └── test-smoke.mjs           # End-to-end Worker smoke test
-├── .github/workflows/release.yml# Signed builds + GitHub Release + latest.json
+├── .github/workflows/release.yml# Signed standalone executables + GitHub Release + latest.json
 ├── scripts/release.sh           # Bump version, commit, tag, push → triggers release
 ├── docs/screenshots/
 └── package.json / vite.config.js / tailwind.config.js
@@ -304,7 +306,13 @@ The **Review mods** step shows every jar with its decision, reason, Modrinth ver
 
 ## Automatic desktop updates (GitHub Releases)
 
-The desktop app uses Tauri's official updater plugin (`tauri-plugin-updater`) with a static GitHub Releases endpoint:
+Releases are **single standalone executables** — one for Linux x86_64 and one for Windows x86_64. No `.deb`, `.rpm`, AppImage, MSI or installer is produced. The release contains just:
+
+- `Fable.Servers-<version>-linux-x86_64`
+- `Fable.Servers-<version>-windows-x86_64.exe`
+- `latest.json` (version, release notes and, per platform, download URL + minisign signature)
+
+The updater endpoint is:
 
 ```text
 https://github.com/FableRift/FableServersMC/releases/latest/download/latest.json
@@ -312,11 +320,16 @@ https://github.com/FableRift/FableServersMC/releases/latest/download/latest.json
 
 How it works:
 
-- The update signing keypair was generated with `npx tauri signer generate`. The **public key** is embedded in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`); the **private key** and password live outside the repository at `~/.config/fable-servers/updater.key` and `~/.config/fable-servers/updater.password` and are stored as GitHub Actions secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Never commit the private key.
-- Pushing a version tag (`v0.1.1`, …) triggers `.github/workflows/release.yml`. It builds signed bundles on `ubuntu-22.04` (`.deb`, `.rpm`, `.AppImage`) and `windows-latest` (NSIS installer), uploads them plus the updater artifacts and a per-platform `latest.json` to a draft GitHub Release, then a final job publishes the release. Publishing is what makes the new `latest.json` live.
-- Installed apps silently call `check()` about 3.5 seconds after launch. When a newer version exists, `UpdatePopup.svelte` shows the version, current version, release notes, a **Later** button and **Install & restart** with download progress; after `downloadAndInstall()` completes it calls `relaunch()`.
-- **Settings → App updates** shows the current version, status, **Check for updates** and (in the browser preview only) **Preview popup**, which simulates an update.
-- Linux: AppImage builds update in place. `.deb`/`.rpm` installs cannot be replaced by the AppImage updater; update them with your package manager (or switch to the AppImage for self-updating). Windows SmartScreen may still warn on first install unless you also add an OS code-signing certificate; the Tauri updater signature itself is always verified.
+- `src-tauri/src/updater.rs` implements the updater in Rust (the Tauri updater plugin is not used because it only installs bundle formats). It fetches `latest.json`, compares the announced version with the running app version, picks the asset for the current platform, streams the new executable while emitting `update-progress` events, and verifies the minisign signature with the public key embedded in `updater.rs`.
+- Every signature is created with `npx tauri signer sign --app-version <version>`; the updater rejects signatures that don't match the announced version in addition to verifying the payload itself.
+- The **public key** is embedded in `src-tauri/src/updater.rs`; the **private key** and password live outside the repository at `~/.config/fable-servers/updater.key` and `~/.config/fable-servers/updater.password` and are stored as GitHub Actions secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Never commit the private key.
+- Pushing a version tag (`v0.1.1`, …) triggers `.github/workflows/release.yml`. Build jobs run `npm run tauri -- build --no-bundle` on `ubuntu-22.04` and `windows-latest`, copy the executables to the release asset names, sign them and upload them as workflow artifacts. The publish job downloads both artifacts, generates `latest.json` from the signatures, and creates (or updates) the GitHub Release with just the two executables + `latest.json`.
+- Installed apps silently check about 3.5 seconds after launch. When a newer version exists, `UpdatePopup.svelte` shows the version, current version, release notes, **Later** and **Install & restart** with download progress. **Settings → App updates** shows the current version, status, **Check for updates**, and in the browser preview only **Preview popup** (which simulates an update).
+- Installing: after verifying the signature, the updater checks running servers. Local running servers are stopped gracefully first; cloud-linked running servers must already be stopped so their worlds finish syncing. It then replaces the executable:
+  - **Linux:** writes the new binary next to the current one (with executable permissions) and atomically renames it over the old file, then relaunches. The executable must live in a writable folder (for example your home folder or a local `apps/` folder).
+  - **Windows:** renames the running `.exe` to `.old`, renames the new `.exe` into place, then relaunches; the `.old` file is cleaned up on next start. If Windows refuses the rename, a small `cmd` helper waits for the app to exit, swaps the files and starts the new version.
+- **Permissions:** keep the executable somewhere your user can write. Updates from a read-only location fail with an explanatory error in the popup.
+- On Windows, SmartScreen may still warn the first time you run an unsigned executable; the Tauri signing signature protects the update channel itself, not the initial download's OS reputation.
 
 ### Publishing a new version
 
@@ -328,7 +341,7 @@ scripts/release.sh 0.1.1
 gh run watch
 ```
 
-Once the release job finishes, apps running an older version will offer the update on their next launch (or immediately via Settings → Check for updates). For a workflow-dispatch-only rebuild without bumping, push a matching tag manually. If the updater key is ever lost, generate a new keypair, update `tauri.conf.json`'s `pubkey` and the GitHub secrets, and ship one more manual release.
+Once the release job finishes, apps running an older version will offer the update on their next launch (or immediately via Settings → Check for updates). If the updater key is ever lost, generate a new keypair (`npx tauri signer generate -w ~/.config/fable-servers/updater.key`), update `UPDATE_PUBKEY` in `src-tauri/src/updater.rs` and the GitHub secrets, and publish one manual release.
 
 ## Fable Cloud sync (shared workspaces & host hand-off)
 
@@ -488,6 +501,7 @@ Settings → **Data & storage** shows the exact database path, engine badge and 
 - **No CurseForge integration** (it requires an API key and has different redistribution rules); Modrinth is used for content, modpacks and updates.
 - **Server software is not auto-updated in place.** Create a new server (or replace the jar manually) to change Minecraft/loader versions; this avoids corrupting worlds or mismatched mods. Only the **desktop app itself** auto-updates (via GitHub Releases) and Modrinth content updates are checked/applied per item or in bulk.
 - **Cloud sync requires deploying the Worker once** (`cloudflare/setup-cloudflare.sh` after `npx wrangler login`) and a Cloudflare account. It is designed for a small trusted friend group sharing an invite code, not for untrusted public multi-tenant use. See the known Cloud limitations above for singleplayer world-folder, blob-size and lease-expiry caveats.
+- **Desktop releases are standalone executables only** (Linux x86_64 and Windows x86_64). There are no packaged installers, no desktop-menu/launcher integration, and no auto-update on other architectures. The executable must be in a writable folder for self-updating to work; it can't update itself from a read-only location.
 - **Shaders are client-side** and are not managed by a server manager.
 - **Port forwarding / firewall setup** remains the user's responsibility; Fable shows the local IP and port to share.
 - **Forge 1.7.10-era installers, very old exotic loaders and modpack manifests other than Modrinth's** are not explicitly targeted.

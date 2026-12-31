@@ -124,6 +124,10 @@ export const api = {
     call("cloud_checkout_world", { serverId, savesDir }),
   cloudCheckinWorld: (serverId) => call("cloud_checkin_world", { serverId }),
   cloudCancelCheckout: (serverId) => call("cloud_cancel_checkout", { serverId }),
+
+  // Desktop app updates (standalone executable updater)
+  updateCheck: () => call("update_check"),
+  updateInstall: () => call("update_install"),
 };
 
 // ---------------------------------------------------------------------------

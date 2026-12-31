@@ -1,38 +1,16 @@
-// Desktop app self-update via Tauri's official updater plugin + GitHub Releases.
-// In the browser preview there is no updater; set localStorage "fable.demoUpdate"
-// to "1" (or use the preview button in Settings) to simulate an update popup.
+// Built-in updater for standalone executables (Linux + Windows).
+// Releases are plain executables on GitHub Releases; the Rust backend downloads,
+// verifies the minisign signature and replaces the running executable.
+// In the browser preview there is no real updater; set localStorage
+// "fable.demoUpdate" to "1" (or use the preview button in Settings) to simulate one.
 import { writable, get } from "svelte/store";
-import { isTauri } from "./api.js";
+import { api, onEvent, isTauri } from "./api.js";
 
-const IDLE = { status: "idle", update: null, progress: 0, downloaded: 0, total: 0, error: null, checkedAt: null };
+const IDLE = { status: "idle", update: null, progress: 0, downloaded: 0, total: 0, error: null, message: "", checkedAt: null };
 export const updateState = writable({ ...IDLE });
 
 let pendingUpdate = null;
 let checking = false;
-
-function makeMockUpdate() {
-  return {
-    version: "0.2.0",
-    currentVersion: "0.1.0",
-    body:
-      "What's new in Fable Servers 0.2.0\n\n" +
-      "• Fable Cloud sync with shared workspaces and hosting leases\n" +
-      "• Singleplayer world checkout & check-in\n" +
-      "• Automatic desktop updates from GitHub Releases\n" +
-      "• Various fixes and polish",
-    date: new Date().toISOString(),
-    async downloadAndInstall(onEvent) {
-      const chunks = 12;
-      onEvent?.({ event: "Started", data: { contentLength: 24 * 1024 * 1024 } });
-      await new Promise((r) => setTimeout(r, 150));
-      for (let i = 1; i <= chunks; i++) {
-        onEvent?.({ event: "Progress", data: { chunkLength: 2 * 1024 * 1024 } });
-        await new Promise((r) => setTimeout(r, 90));
-      }
-      onEvent?.({ event: "Finished" });
-    },
-  };
-}
 
 export function hasDemoUpdateFlag() {
   try {
@@ -54,15 +32,9 @@ export function setDemoUpdateFlag(on) {
 export async function checkForUpdates({ silent = false } = {}) {
   if (checking) return null;
   checking = true;
-  updateState.update((s) => ({ ...s, status: "checking", error: null }));
+  updateState.update((s) => ({ ...s, status: "checking", error: null, message: "" }));
   try {
-    let update = null;
-    if (isTauri) {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      update = await check();
-    } else if (hasDemoUpdateFlag()) {
-      update = makeMockUpdate();
-    }
+    const update = await api.updateCheck();
     if (update) {
       pendingUpdate = update;
       updateState.set({
@@ -70,13 +42,15 @@ export async function checkForUpdates({ silent = false } = {}) {
         update: {
           version: update.version,
           currentVersion: update.currentVersion,
-          body: update.body || "",
+          body: update.notes || "",
           date: update.date || null,
+          sizeBytes: update.sizeBytes || 0,
         },
         progress: 0,
         downloaded: 0,
-        total: 0,
+        total: update.sizeBytes || 0,
         error: null,
+        message: "",
         checkedAt: Date.now(),
       });
       return update;
@@ -95,36 +69,56 @@ export async function checkForUpdates({ silent = false } = {}) {
 export async function installUpdate() {
   const st = get(updateState);
   if (!pendingUpdate || st.status === "downloading" || st.status === "installing") return;
-  updateState.update((s) => ({ ...s, status: "downloading", progress: 0, downloaded: 0, total: 0, error: null }));
+  updateState.update((s) => ({
+    ...s,
+    status: "downloading",
+    progress: 0,
+    downloaded: 0,
+    total: pendingUpdate.sizeBytes || s.total || 0,
+    error: null,
+    message: "Downloading update…",
+  }));
+  let unlisten = null;
   try {
-    await pendingUpdate.downloadAndInstall((event) => {
-      const kind = event?.event || event?.event?.event;
-      const data = event?.data || event?.event?.data || {};
-      if (kind === "Started") {
-        updateState.update((s) => ({ ...s, total: data.contentLength || 0, downloaded: 0, progress: 0 }));
-      } else if (kind === "Progress") {
-        updateState.update((s) => {
-          const downloaded = s.downloaded + (data.chunkLength || 0);
-          const progress = s.total ? Math.min(100, Math.round((downloaded / s.total) * 100)) : 0;
-          return { ...s, downloaded, progress };
-        });
-      } else if (kind === "Finished") {
-        updateState.update((s) => ({ ...s, progress: 100 }));
-      }
+    unlisten = await onEvent("update-progress", (p) => {
+      updateState.update((s) => {
+        if (!s.update) return s;
+        if (p.phase === "installing" || p.phase === "installed") {
+          return { ...s, status: "installing", progress: 100, message: p.message || "Restarting…" };
+        }
+        return {
+          ...s,
+          status: "downloading",
+          downloaded: p.downloaded ?? s.downloaded,
+          total: p.total || s.total,
+          progress: p.progress ?? s.progress,
+          message: p.message || s.message,
+        };
+      });
     });
-    updateState.update((s) => ({ ...s, status: "installing", progress: 100 }));
-    if (isTauri) {
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
-    } else {
-      // Demo mode: pretend the app restarted on the new version.
+    const res = await api.updateInstall();
+    updateState.update((s) => ({ ...s, status: "installing", progress: 100, message: "Restarting…" }));
+    if (!isTauri) {
+      // Browser demo: pretend the app restarted on the new version.
       const cur = get(updateState).update;
-      if (cur) cur.currentVersion = cur.version;
+      if (cur) cur.currentVersion = res?.version || cur.version;
       pendingUpdate = null;
+      setDemoUpdateFlag(false);
       updateState.set({ ...IDLE, status: "up-to-date", checkedAt: Date.now() });
+      return;
     }
+    if (res?.restartHandled) {
+      // Windows fallback: the Rust side spawned a helper script that swaps the
+      // executable after this process exits and starts the new version.
+      updateState.update((s) => ({ ...s, status: "installing", progress: 100, message: "Restarting into the new version…" }));
+      return;
+    }
+    const { relaunch } = await import("@tauri-apps/plugin-process");
+    await relaunch();
   } catch (e) {
     updateState.update((s) => ({ ...s, status: "error", error: String(e?.message || e) }));
+  } finally {
+    if (unlisten) unlisten();
   }
 }
 
