@@ -151,7 +151,12 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          FILES=(release-assets/Fable.Servers-* release-assets/latest.json)
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          FILES=(
+            "release-assets/Fable.Servers-${VERSION}-linux-x86_64"
+            "release-assets/Fable.Servers-${VERSION}-windows-x86_64.exe"
+            "release-assets/latest.json"
+          )
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
             gh release edit "$TAG" --title "Fable Servers $TAG" --notes-file release-notes.md --latest
