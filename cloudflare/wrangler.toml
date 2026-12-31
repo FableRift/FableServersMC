@@ -1,0 +1,17 @@
+name = "fable-cloud"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+# Replace database_id with the output of:
+#   npx wrangler d1 create fable-cloud
+# or run ./setup-cloudflare.sh from this directory.
+[[d1_databases]]
+binding = "DB"
+database_name = "fable-cloud"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "fable-cloud-blobs"

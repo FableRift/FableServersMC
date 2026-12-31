@@ -1,0 +1,26 @@
+# Dependencies & build output
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local env / editor
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Fable Cloud (Cloudflare Worker)
+cloudflare/node_modules/
+cloudflare/.wrangler/
+cloudflare/.dev.vars
+cloudflare/*.log
+
+# Updater signing keys (never commit private keys)
+*.key
+*.key.pub
