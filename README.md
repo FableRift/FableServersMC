@@ -84,7 +84,7 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 ```bash
 npm install
 npm run app:dev      # development: starts Vite + Tauri window
-npm run app:build    # production bundles via `tauri build`
+npm run app:build    # production standalone executable via `tauri build --no-bundle`
 ```
 
 ### Build the frontend only
