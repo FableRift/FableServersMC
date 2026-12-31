@@ -16,6 +16,7 @@ use crate::servers::{request_stop, send_command_inner, start_server_inner, sugge
 use crate::state::AppState;
 use crate::util::*;
 use serde::{Deserialize, Serialize};
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -428,9 +429,8 @@ fn load_account(state: &AppState) -> Result<Option<CloudAccount>, String> {
             })
         },
     )
-    .ok()
-    .map(Some)
-    .ok_or_else(|| "Could not load cloud account".to_string())
+    .optional()
+    .map_err(|e| format!("Could not load cloud account: {e}"))
 }
 
 pub(crate) fn is_cloud_linked(state: &AppState, server_id: &str) -> bool {
@@ -489,18 +489,16 @@ fn load_link(state: &AppState, server_id: &str) -> Result<Option<CloudLink>, Str
     let conn = state.lock_db();
     let sql = format!("SELECT {LINK_COLUMNS} FROM cloud_links WHERE server_id = ?1");
     conn.query_row(&sql, rusqlite::params![server_id], link_from_row)
-        .ok()
-        .map(Some)
-        .ok_or_else(|| "Could not load cloud link".to_string())
+        .optional()
+        .map_err(|e| format!("Could not load cloud link: {e}"))
 }
 
 fn load_link_by_cloud(state: &AppState, cloud_server_id: &str) -> Result<Option<CloudLink>, String> {
     let conn = state.lock_db();
     let sql = format!("SELECT {LINK_COLUMNS} FROM cloud_links WHERE cloud_server_id = ?1");
     conn.query_row(&sql, rusqlite::params![cloud_server_id], link_from_row)
-        .ok()
-        .map(Some)
-        .ok_or_else(|| "Could not load cloud link".to_string())
+        .optional()
+        .map_err(|e| format!("Could not load cloud link: {e}"))
 }
 
 fn load_all_links(state: &AppState) -> Result<Vec<CloudLink>, String> {
@@ -2970,6 +2968,28 @@ pub async fn cloud_cancel_checkout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_database_has_no_account_or_links_without_errors() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "fable-cloud-fresh-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let state = AppState::new(dir.clone()).unwrap();
+        // A fresh install has no cloud account or links yet; these must be Ok(None),
+        // never "Could not load ..." errors, or Cloud sync becomes unusable.
+        assert!(load_account(&state).unwrap().is_none());
+        assert!(load_link(&state, "local-server").unwrap().is_none());
+        assert!(load_link_by_cloud(&state, "cloud-server").unwrap().is_none());
+        assert!(!is_cloud_linked(&state, "local-server"));
+        let err = require_account(&state).unwrap_err();
+        assert!(err.contains("isn't connected"), "unexpected error: {err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn slug_and_manifest_equality_helpers() {
