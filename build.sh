@@ -2,4 +2,4 @@
 cd /home/vilem/Projects/3.apps/FableServersMC/src-tauri
 cargo check
 cd ..
-npm run app:build
+npm run tauri build
