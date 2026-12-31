@@ -1439,8 +1439,9 @@ async fn sync_server_locked(
 
     if head_snap.revision == link.base_revision {
         if !local_dirty {
-            if link.state != "synced" || link.last_error.is_some() {
-                link.state = "synced".into();
+            let settled_state = if link.checkout_path.is_some() { "checked_out" } else { "synced" };
+            if link.state != settled_state || link.last_error.is_some() {
+                link.state = settled_state.into();
                 link.last_error = None;
                 link.last_sync_at = Some(now_iso());
                 persist_link(app, state, &link);
@@ -1456,7 +1457,7 @@ async fn sync_server_locked(
         match upload_snapshot(app, state, acct, server_id, &cloud_id, link.base_revision, local_files, &meta, &message, operation).await {
             Ok((snap, _manifest)) => {
                 link.base_revision = snap.revision;
-                link.state = "synced".into();
+                link.state = if link.checkout_path.is_some() { "checked_out".into() } else { "synced".into() };
                 link.last_error = None;
                 link.last_sync_at = Some(now_iso());
                 persist_link(app, state, &link);
@@ -1503,7 +1504,7 @@ async fn sync_server_locked(
         }
         let _ = cache_manifest(state, &head_manifest);
         link.base_revision = head_snap.revision;
-        link.state = "synced".into();
+        link.state = if link.checkout_path.is_some() { "checked_out".into() } else { "synced".into() };
         link.last_error = None;
         link.last_sync_at = Some(now_iso());
         persist_link(app, state, &link);
@@ -1538,6 +1539,9 @@ pub async fn start_server_checked(app: AppHandle, state: Arc<AppState>, id: Stri
     let acct = require_account(&state)?;
     if state.is_active(&id) {
         return Err("Server is already running".into());
+    }
+    if link.checkout_path.is_some() {
+        return Err("You have an active singleplayer checkout on this server. Check it in or cancel it before hosting.".into());
     }
     let cloud_id = link.cloud_server_id.clone();
     progress(
@@ -1894,9 +1898,18 @@ fn choose_launch(dir: &Path, cfg: &mut ServerConfig) {
     let scripts: &[&str] = if cfg!(windows) {
         &["run.bat", "start.bat", "run.cmd", "start.cmd"]
     } else {
-        &["run.sh", "start.sh", "run.bat", "start.bat", "run.cmd", "start.cmd"]
+        &["run.sh", "start.sh", "run.command"]
     };
-    if cfg.launch_kind == "run_script" && exists(&cfg.jar_file) {
+    let native_script = |name: &str| {
+        if cfg!(windows) {
+            name.ends_with(".bat") || name.ends_with(".cmd")
+        } else {
+            name.ends_with(".sh") || name.ends_with(".command")
+        }
+    };
+    // A launch script written for another OS (e.g. run.sh from a Linux upload on
+    // Windows) cannot be executed directly; prefer a native equivalent if present.
+    if cfg.launch_kind == "run_script" && exists(&cfg.jar_file) && native_script(&cfg.jar_file) {
         return;
     }
     if let Some(s) = scripts.iter().find(|s| exists(s)) {
