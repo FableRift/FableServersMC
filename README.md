@@ -43,6 +43,14 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 | --- | --- |
 | ![Existing server detection](docs/screenshots/existing-server.png) | ![Existing server configure](docs/screenshots/existing-server-configure.png) |
 
+| Fable Cloud workspace | Cloud sync on a server |
+| --- | --- |
+| ![Cloud sync](docs/screenshots/cloud-sync.png) | ![Server cloud card](docs/screenshots/cloud-overview.png) |
+
+| Desktop update popup | |
+| --- | --- |
+| ![Update popup](docs/screenshots/update-popup.png) | |
+
 ## Tech stack
 
 | Layer | Technology |
