@@ -59,8 +59,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          # tauri.conf.json keeps bundling active with an empty bundle.targets list,
-          # so tauri build outputs only the executable (no .deb/.rpm/AppImage/MSI/NSIS).
+          # tauri.conf.json has bundle.active=false (targets stays "all", like the
+          # other Fable apps), so tauri build outputs only the executable.
           npm run tauri build
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           PLATFORM="${{ matrix.key }}"
