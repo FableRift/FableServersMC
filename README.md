@@ -64,7 +64,7 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 | Native integrations | tauri-plugin-dialog, tauri-plugin-opener, tauri-plugin-process (relaunch) |
 | App updater | Custom Rust updater (`src-tauri/src/updater.rs`) + `minisign-verify` / `base64`; signed standalone executables on GitHub Releases |
 | Cloud backend | Cloudflare Worker (TypeScript), D1 (SQLite metadata), R2 (content-addressed blobs + manifests), wrangler |
-| Releases | GitHub Actions builds `--no-bundle` executables, signs them with `tauri signer sign`, publishes a GitHub Release with the executables + `latest.json` |
+| Releases | GitHub Actions runs `tauri build` (executable only via `bundle.targets: []`), signs executables with `tauri signer sign`, publishes a GitHub Release with the executables + `latest.json` |
 
 ## Getting started
 
@@ -84,7 +84,7 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 ```bash
 npm install
 npm run app:dev      # development: starts Vite + Tauri window
-npm run app:build    # production standalone executable via `tauri build` (bundle.active is false)
+npm run app:build    # production standalone executable via `tauri build` (bundle.targets is empty)
 ```
 
 ### Build the frontend only
@@ -144,7 +144,7 @@ The browser preview harness is also used to verify the Cloud page, downloads, ch
 │       ├── ServerView.svelte
 │       └── server/              # Console, Files, Properties, Players, Backups, …
 ├── src-tauri/
-│   ├── tauri.conf.json
+│   ├── tauri.conf.json          # bundle.active = true, bundle.targets = [] → executable only
 │   ├── capabilities/default.json
 │   └── src/
 │       ├── lib.rs               # Tauri setup, command registration, auto-start, scheduler
@@ -323,7 +323,8 @@ How it works:
 - `src-tauri/src/updater.rs` implements the updater in Rust (the Tauri updater plugin is not used because it only installs bundle formats). It fetches `latest.json`, compares the announced version with the running app version, picks the asset for the current platform, streams the new executable while emitting `update-progress` events, and verifies the minisign signature with the public key embedded in `updater.rs`.
 - Every signature is created with `npx tauri signer sign --app-version <version>`; the updater rejects signatures that don't match the announced version in addition to verifying the payload itself.
 - The **public key** is embedded in `src-tauri/src/updater.rs`; the **private key** and password live outside the repository at `~/.config/fable-servers/updater.key` and `~/.config/fable-servers/updater.password` and are stored as GitHub Actions secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Never commit the private key.
-- Pushing a version tag (`v0.1.1`, …) triggers `.github/workflows/release.yml`. Build jobs run `npm run tauri -- build --no-bundle` on `ubuntu-22.04` and `windows-latest`, copy the executables to the release asset names, sign them and upload them as workflow artifacts. The publish job downloads both artifacts, generates `latest.json` from the signatures, and creates (or updates) the GitHub Release with just the two executables + `latest.json`.
+- Bundling stays active in `src-tauri/tauri.conf.json` (`"bundle": { "active": true, "targets": [] }`). `bundle.targets` is the list of installer/package formats to generate; an empty list means Tauri compiles the executable and generates no `.deb`, `.rpm`, AppImage, MSI or NSIS bundles.
+- Pushing a version tag (`v0.1.1`, …) triggers `.github/workflows/release.yml`. Build jobs run `npm run tauri build` on `ubuntu-22.04` and `windows-latest`, copy the executables (`src-tauri/target/release/fable-servers` and `fable-servers.exe`) to the release asset names, sign them and upload them as workflow artifacts. The publish job downloads both artifacts, generates `latest.json` from the signatures, and creates (or updates) the GitHub Release with just the two executables + `latest.json`.
 - Installed apps silently check about 3.5 seconds after launch. When a newer version exists, `UpdatePopup.svelte` shows the version, current version, release notes, **Later** and **Install & restart** with download progress. **Settings → App updates** shows the current version, status, **Check for updates**, and in the browser preview only **Preview popup** (which simulates an update).
 - Installing: after verifying the signature, the updater checks running servers. Local running servers are stopped gracefully first; cloud-linked running servers must already be stopped so their worlds finish syncing. It then replaces the executable:
   - **Linux:** writes the new binary next to the current one (with executable permissions) and atomically renames it over the old file, then relaunches. The executable must live in a writable folder (for example your home folder or a local `apps/` folder).

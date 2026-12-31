@@ -59,8 +59,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          # --no-bundle builds only the executable (no .deb/.rpm/AppImage/MSI/NSIS).
-          npm run tauri -- build --no-bundle
+          # tauri.conf.json keeps bundling active with an empty bundle.targets list,
+          # so tauri build outputs only the executable (no .deb/.rpm/AppImage/MSI/NSIS).
+          npm run tauri build
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           PLATFORM="${{ matrix.key }}"
           if [ "$PLATFORM" = "windows-x86_64" ]; then
