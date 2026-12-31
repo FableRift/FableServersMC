@@ -63,7 +63,7 @@ Create, run and manage Minecraft servers without touching a terminal — with fi
 | Backend | Rust, Tokio, reqwest (rustls), rusqlite (bundled SQLite), zip, sha2/sha1, sysinfo, chrono, uuid |
 | Native integrations | tauri-plugin-dialog, tauri-plugin-opener, tauri-plugin-process (relaunch) |
 | App updater | Custom Rust updater (`src-tauri/src/updater.rs`) + `minisign-verify` / `base64`; signed standalone executables on GitHub Releases |
-| Cloud backend | Cloudflare Worker (TypeScript), D1 (SQLite metadata), R2 (content-addressed blobs + manifests), wrangler |
+| Cloud backend | Cloudflare Worker (TypeScript), D1 (SQLite metadata), R2 (content-addressed blobs + manifests), Cloudflare CLI (`cf`) |
 | Releases | GitHub Actions runs `tauri build` (executable only via `bundle.active: false`), signs executables with `tauri signer sign`, publishes a GitHub Release with the executables + `latest.json` |
 
 ## Getting started
@@ -107,7 +107,7 @@ npm run build
 
 The Rust unit tests (45 at the time of writing) cover path safety, filename sanitising, ANSI stripping, Java requirements, version comparison, properties parsing/serialising, NeoForge/Forge version mapping, `.mrpack` manifest parsing and loader detection, content compatibility rules, SQLite persistence (round-trips, cascade deletes, no-JSON-metadata assertions, one-time legacy JSON migration), launcher import (Prism/ATLauncher metadata parsing, custom game dirs, loader detection, filename heuristics, client-only/duplicate/wrong-loader classification, jar metadata reading and copy/apply behaviour), existing-server import (log parsing, Paper/Fabric/Forge/NeoForge/proxy detection, `run.sh`/`start.sh` auto-detection, manual startup-script selection and validation, generic-JAR fallback, property updates and recursive folder copy with executable permissions), cloud snapshot helpers (transient-file exclusions, SHA-256 scanning + hash cache, manifest cache round-trip, launch-script selection), and the executable updater's signature + version-binding verification against a real Tauri-signed fixture.
 
-The Cloudflare Worker has its own end-to-end smoke test that exercises workspaces, invites, blob upload/download, snapshot commits, stale-base conflicts, hosting/edit leases, device revocation and cleanup against `wrangler dev --local`:
+The Cloudflare Worker has its own end-to-end smoke test that exercises workspaces, invites, blob upload/download, snapshot commits, stale-base conflicts, hosting/edit leases, device revocation and cleanup against the local dev server from `cf dev` (local D1/R2 simulation, no Cloudflare account needed):
 
 ```bash
 cd cloudflare
@@ -168,8 +168,9 @@ The browser preview harness is also used to verify the Cloud page, downloads, ch
 ├── cloudflare/                  # Fable Cloud backend (deploy separately)
 │   ├── src/index.ts             # Worker API (workspaces, servers, blobs, snapshots, locks)
 │   ├── migrations/0001_init.sql # D1 schema
-│   ├── wrangler.toml            # D1 + R2 bindings
-│   ├── setup-cloudflare.sh      # One-time Cloudflare provisioning + deploy script
+│   ├── cloudflare.config.ts     # Typed cf config: Worker entrypoint + D1/R2 bindings
+│   ├── scripts/                 # D1 UUID lookup / cf output parsers used by npm scripts + setup
+│   ├── setup-cloudflare.sh      # One-time Cloudflare provisioning + deploy script (cf)
 │   └── test-smoke.mjs           # End-to-end Worker smoke test
 ├── .github/workflows/release.yml# Signed standalone executables + GitHub Release + latest.json
 ├── scripts/release.sh           # Bump version, commit, tag, push → triggers release
@@ -360,34 +361,45 @@ This is a shared, cloud-backed server setup for two (or a few) PCs — not a 24/
 
 ### Deploying the Cloudflare backend (one-time)
 
-Prerequisites: a Cloudflare account and `wrangler` login.
+Prerequisites: a Cloudflare account with R2 enabled (free tier is fine) and a `cf` login.
 
 ```bash
 cd cloudflare
 npm install
-npx wrangler login                 # interactive browser OAuth — required once per machine
-./setup-cloudflare.sh              # creates D1 + R2, applies migrations, deploys the Worker
+npx cf auth login                  # interactive browser/device OAuth — required once per machine
+./setup-cloudflare.sh              # creates D1 + R2, applies migrations, builds + deploys the Worker
 ```
 
-`setup-cloudflare.sh` runs `wrangler d1 create fable-cloud`, writes the returned `database_id` into `wrangler.toml`, creates the `fable-cloud-blobs` R2 bucket, applies `migrations/0001_init.sql` remotely and deploys the Worker. It prints the public `https://fable-cloud.<subdomain>.workers.dev` URL. Paste that URL into **Cloud sync** in Fable on both PCs.
+`setup-cloudflare.sh` uses the Cloudflare CLI (`cf`, the recommended default CLI):
+
+1. `cf d1 create --name fable-cloud` — and if the database already exists, `cf d1 list --name fable-cloud` — then writes the returned database UUID into `cloudflare.config.ts` (`worker.env.DB.id`).
+2. `cf r2 buckets create --name fable-cloud-blobs`.
+3. `cf d1 migrations apply <DATABASE_ID> --dir migrations` (D1 migrations use the UUID, not the database name).
+4. `cf deploy`, which builds and deploys the Worker.
+
+The deploy output prints the public `https://fable-cloud.<subdomain>.workers.dev` URL. Paste that URL into **Cloud sync** in Fable on both PCs. `cf` keeps its own credentials (`cf auth login` is separate from Wrangler's login).
 
 Manual equivalent:
 
 ```bash
-npx wrangler d1 create fable-cloud           # copy database_id into wrangler.toml
-npx wrangler r2 bucket create fable-cloud-blobs
-npx wrangler d1 migrations apply fable-cloud --remote
-npx wrangler deploy
+npx cf d1 create --name fable-cloud          # put result.uuid into cloudflare.config.ts (worker.env.DB.id)
+npx cf r2 buckets create --name fable-cloud-blobs
+npx cf d1 migrations apply <DATABASE_ID> --dir migrations
+npx cf deploy
 ```
 
-Local development without a Cloudflare account uses wrangler's local D1/R2 simulation:
+`cloudflare/cloudflare.config.ts` is the typed `cf` project config (`worker.env` holds the `DB` D1 and `BLOBS` R2 bindings, `entrypoint: "src/index.ts"`, `workersDev: true`). `wrangler` stays in `devDependencies` only because `cf` delegates bundling and the local dev server to it for plain Worker projects — all project commands and configuration go through `cf` (`npm run dev`, `npm run build`, `npm run deploy`, `npm run db:migrate:local`, `npm run db:migrate:remote`).
+
+Local development without a Cloudflare account uses `cf dev` with local D1/R2 simulation (state lives in `cloudflare/.cloudflare/`):
 
 ```bash
 cd cloudflare
 npm run db:migrate:local
-npm run dev          # http://127.0.0.1:8787
+npm run dev          # cf dev → http://127.0.0.1:8787
 node test-smoke.mjs
 ```
+
+The placeholder database UUID in `cloudflare.config.ts` (`11111111-1111-4111-8111-111111111111`) is only for local development; `setup-cloudflare.sh` replaces it with your real D1 UUID before remote migrations/deploy. `npm run deploy:dry-run` builds and validates the Worker without uploading anything.
 
 The Worker API is rooted at the deployment URL (`/workspaces`, `/workspaces/join`, `/me`, `/workspace/*`, `/servers/*`, `/blobs/<sha256>`), with `GET /health` for connectivity checks.
 
@@ -501,7 +513,7 @@ Settings → **Data & storage** shows the exact database path, engine badge and 
 - **Java is not bundled.** Fable detects and validates runtimes, but you install the JDK yourself.
 - **No CurseForge integration** (it requires an API key and has different redistribution rules); Modrinth is used for content, modpacks and updates.
 - **Server software is not auto-updated in place.** Create a new server (or replace the jar manually) to change Minecraft/loader versions; this avoids corrupting worlds or mismatched mods. Only the **desktop app itself** auto-updates (via GitHub Releases) and Modrinth content updates are checked/applied per item or in bulk.
-- **Cloud sync requires deploying the Worker once** (`cloudflare/setup-cloudflare.sh` after `npx wrangler login`) and a Cloudflare account. It is designed for a small trusted friend group sharing an invite code, not for untrusted public multi-tenant use. See the known Cloud limitations above for singleplayer world-folder, blob-size and lease-expiry caveats.
+- **Cloud sync requires deploying the Worker once** (`cloudflare/setup-cloudflare.sh` after `npx cf auth login`) and a Cloudflare account. It is designed for a small trusted friend group sharing an invite code, not for untrusted public multi-tenant use. See the known Cloud limitations above for singleplayer world-folder, blob-size and lease-expiry caveats.
 - **Desktop releases are standalone executables only** (Linux x86_64 and Windows x86_64). There are no packaged installers, no desktop-menu/launcher integration, and no auto-update on other architectures. The executable must be in a writable folder for self-updating to work; it can't update itself from a read-only location.
 - **Shaders are client-side** and are not managed by a server manager.
 - **Port forwarding / firewall setup** remains the user's responsibility; Fable shows the local IP and port to share.

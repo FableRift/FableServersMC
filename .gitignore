@@ -17,6 +17,7 @@ npm-debug.log*
 
 # Fable Cloud (Cloudflare Worker)
 cloudflare/node_modules/
+cloudflare/.cloudflare/
 cloudflare/.wrangler/
 cloudflare/.dev.vars
 cloudflare/*.log

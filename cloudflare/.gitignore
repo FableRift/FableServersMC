@@ -1,0 +1,8 @@
+# Local state, secrets and dependencies
+.cloudflare/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+node_modules/

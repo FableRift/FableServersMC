@@ -28,7 +28,7 @@
   },
   "bundle": {
     "active": false,
-    "targets": "all",
+    "targets": ["rpm"],
     "category": "DeveloperTool",
     "shortDescription": "Powerful Minecraft server manager",
     "longDescription": "Fable Servers makes it easy to create, run and manage Minecraft servers with full support for mods, plugins, modpacks and all major mod loaders.",

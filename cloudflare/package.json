@@ -4,15 +4,20 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --local --port 8787",
-    "deploy": "wrangler deploy",
-    "db:migrate:local": "wrangler d1 migrations apply fable-cloud --local",
-    "db:migrate:remote": "wrangler d1 migrations apply fable-cloud --remote",
-    "typecheck": "tsc --noEmit"
+    "dev": "cf dev -- --port 8787 --ip 127.0.0.1",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "deploy:dry-run": "cf deploy --dry-run",
+    "db:migrate:local": "cf d1 migrations apply $(node scripts/d1-id.mjs) --dir migrations --local",
+    "db:migrate:remote": "cf d1 migrations apply $(node scripts/d1-id.mjs) --dir migrations",
+    "d1:id": "node scripts/d1-id.mjs",
+    "typecheck": "tsc --noEmit",
+    "cf-typegen": "cf workers types"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251201.0",
+    "cf": "^1.4.0",
     "typescript": "^5.7.0",
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.177.0"
   }
 }
