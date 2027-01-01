@@ -639,11 +639,18 @@ fn api_error(status: u16, value: &Value) -> String {
     if status == 401 {
         return "Cloud session expired or this device was removed from the workspace. Reconnect in Cloud sync.".into();
     }
+    if status == 429 {
+        return "Fable Cloud is temporarily rate limiting requests (HTTP 429). Wait a minute and try again.".into();
+    }
     let code = value.get("error").and_then(|v| v.as_str()).unwrap_or("");
-    let msg = value
-        .get("message")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Fable Cloud request failed");
+    let Some(msg) = value.get("message").and_then(|v| v.as_str()) else {
+        // Edge/HTML responses (for example a Cloudflare error page) have no JSON body.
+        return if code.is_empty() {
+            format!("Fable Cloud request failed (HTTP {status})")
+        } else {
+            format!("Fable Cloud request failed ({code}, HTTP {status})")
+        };
+    };
     if code == "locked" {
         // The worker message already names the device and mode.
         return msg.to_string();
@@ -2155,7 +2162,7 @@ pub async fn cloud_join_workspace(
 }
 
 #[tauri::command]
-pub async fn cloud_get_workspace(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<WorkspaceResponse, String> {
+pub async fn cloud_get_workspace(_app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<WorkspaceResponse, String> {
     let state = state.inner().clone();
     let acct = require_account(&state)?;
     let (status, val) = api_call(
@@ -2176,7 +2183,9 @@ pub async fn cloud_get_workspace(app: AppHandle, state: State<'_, Arc<AppState>>
     updated.invite_code = resp.workspace.invite_code.clone();
     updated.device_name = resp.device.name.clone();
     let _ = save_account(&state, &updated);
-    let _ = app.emit("cloud-changed", ());
+    // Read-only refresh: do NOT emit "cloud-changed" here. The frontend refreshes
+    // this endpoint in response to cloud-changed, so emitting it would create an
+    // endless request loop (and get the Worker rate limited).
     Ok(resp)
 }
 

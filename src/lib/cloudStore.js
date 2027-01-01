@@ -14,32 +14,46 @@ export const cloudProgress = writable({});
 
 let bound = false;
 let timer = null;
+let cloudRefreshInFlight = null;
+let workspaceRefreshInFlight = null;
 
-export async function refreshCloud() {
-  try {
-    const ov = await api.cloudOverview();
-    cloudOverview.set({ ...ov, loading: false, loaded: true });
-    return ov;
-  } catch (e) {
-    cloudOverview.update((o) => ({ ...o, loading: false, loaded: true, error: String(e?.message || e) }));
-    return null;
-  }
+export function refreshCloud() {
+  if (cloudRefreshInFlight) return cloudRefreshInFlight;
+  cloudRefreshInFlight = (async () => {
+    try {
+      const ov = await api.cloudOverview();
+      cloudOverview.set({ ...ov, loading: false, loaded: true });
+      return ov;
+    } catch (e) {
+      cloudOverview.update((o) => ({ ...o, loading: false, loaded: true, error: String(e?.message || e) }));
+      return null;
+    } finally {
+      cloudRefreshInFlight = null;
+    }
+  })();
+  return cloudRefreshInFlight;
 }
 
-export async function refreshWorkspace() {
+export function refreshWorkspace() {
+  if (workspaceRefreshInFlight) return workspaceRefreshInFlight;
   const ov = get(cloudOverview);
   if (!ov.account) {
     cloudWorkspace.set(null);
-    return null;
+    return Promise.resolve(null);
   }
-  try {
-    const ws = await api.cloudGetWorkspace();
-    cloudWorkspace.set(ws);
-    return ws;
-  } catch {
-    cloudWorkspace.set(null);
-    return null;
-  }
+  workspaceRefreshInFlight = (async () => {
+    try {
+      const ws = await api.cloudGetWorkspace();
+      cloudWorkspace.set(ws);
+      return ws;
+    } catch {
+      // Keep the last known workspace info on transient/network errors.
+      return null;
+    } finally {
+      workspaceRefreshInFlight = null;
+    }
+  })();
+  return workspaceRefreshInFlight;
 }
 
 export function bindCloudEvents() {
@@ -68,7 +82,7 @@ export function bindCloudEvents() {
     timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       refreshCloud();
-    }, 10000);
+    }, 30000);
   }
 }
 
