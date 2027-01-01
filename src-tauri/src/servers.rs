@@ -788,13 +788,13 @@ pub fn start_server_inner(app: AppHandle, state: Arc<AppState>, id: String) -> R
 }
 
 #[tauri::command]
-pub fn start_server(
+pub async fn start_server(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     id: String,
 ) -> Result<(), String> {
     let state = state.inner().clone();
-    start_server_inner(app, state, id)
+    crate::cloud::start_server_checked(app, state, id).await
 }
 
 pub fn request_stop(state: &AppState, id: &str) -> Result<(), String> {

@@ -1,10 +1,11 @@
 <script>
   import { onMount, onDestroy, tick } from "svelte";
+  import { get } from "svelte/store";
   import {
     Terminal, Search, ArrowDown, Trash2, Copy, Send, Loader2, Eraser, Wifi, Info, Square,
   } from "lucide-svelte";
   import { api, copyText } from "../../lib/api.js";
-  import { logs, runtimes, stats, toast, formatUptime } from "../../lib/stores.js";
+  import { logs, runtimes, stats, toast, formatUptime, flushPendingLogs } from "../../lib/stores.js";
 
   export let server;
 
@@ -57,13 +58,19 @@
 
   onMount(async () => {
     try {
-      const fetched = await api.getLogs(server.id);
-      logs.update((m) => {
-        const existing = m[server.id] || [];
-        // If live events already arrived, keep the longer of the two; otherwise hydrate from disk.
-        if (existing.length > fetched.length) return m;
-        return { ...m, [server.id]: fetched };
-      });
+      // Live events are already queued in the store; only hydrate from the
+      // backend when the in-memory history is empty (e.g. after an app reload
+      // while a server was already running).
+      flushPendingLogs();
+      if ((get(logs)[server.id] || []).length === 0) {
+        const fetched = await api.getLogs(server.id);
+        const capped = fetched.length > 2500 ? fetched.slice(-2500) : fetched;
+        flushPendingLogs();
+        logs.update((m) => {
+          if ((m[server.id] || []).length > 0) return m;
+          return { ...m, [server.id]: capped };
+        });
+      }
       await tick();
       await scrollToBottom();
     } catch {
@@ -223,7 +230,7 @@
             {/if}
           </div>
         {:else}
-          {#each display as entry, i (entry.ts + "-" + i + "-" + (entry.line || "").slice(0, 24))}
+          {#each display as entry (entry)}
             <div class="whitespace-pre-wrap break-words px-1 hover:bg-white/[0.025] {lineClass(entry)}">{entry.line}</div>
           {/each}
         {/if}

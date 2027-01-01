@@ -4,7 +4,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256, Sha512};
 use std::cmp::Ordering;
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, Sender};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
@@ -233,7 +235,96 @@ pub struct LogEvent {
     pub entry: LogLine,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LogBatchEvent {
+    pub server_id: String,
+    pub entries: Vec<LogLine>,
+}
+
+/// Server startup (especially Forge/NeoForge modpacks) can print thousands of
+/// log lines in a few seconds. Emitting one Tauri event per line floods the
+/// WebView IPC queue and freezes the UI, so log lines are funnelled through a
+/// small batching thread and emitted as `server-log-batch` (~25 ms windows,
+/// capped at 400 lines per event).
+static LOG_TX: OnceLock<Sender<(String, LogLine)>> = OnceLock::new();
+
+fn push_pending_log(
+    batches: &mut std::collections::HashMap<String, Vec<LogLine>>,
+    order: &mut Vec<String>,
+    server_id: String,
+    entry: LogLine,
+) {
+    if !batches.contains_key(&server_id) {
+        order.push(server_id.clone());
+    }
+    batches.entry(server_id).or_default().push(entry);
+}
+
+pub fn start_log_batcher(app: AppHandle) {
+    let (tx, rx) = mpsc::channel::<(String, LogLine)>();
+    if LOG_TX.set(tx).is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        const WINDOW: Duration = Duration::from_millis(25);
+        const MAX_BATCH: usize = 400;
+        loop {
+            let Ok((server_id, entry)) = rx.recv() else {
+                break;
+            };
+            let mut batches: std::collections::HashMap<String, Vec<LogLine>> =
+                std::collections::HashMap::new();
+            let mut order: Vec<String> = Vec::new();
+            let mut total = 0usize;
+            push_pending_log(&mut batches, &mut order, server_id, entry);
+            total += 1;
+            let deadline = Instant::now() + WINDOW;
+            while total < MAX_BATCH {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                match rx.recv_timeout(deadline - now) {
+                    Ok((server_id, entry)) => {
+                        push_pending_log(&mut batches, &mut order, server_id, entry);
+                        total += 1;
+                    }
+                    Err(_) => break,
+                }
+            }
+            for server_id in order {
+                if let Some(mut entries) = batches.remove(&server_id) {
+                    if entries.len() == 1 {
+                        let entry = entries.remove(0);
+                        let _ = app.emit(
+                            "server-log",
+                            LogEvent {
+                                server_id,
+                                entry,
+                            },
+                        );
+                    } else {
+                        let _ = app.emit(
+                            "server-log-batch",
+                            LogBatchEvent {
+                                server_id,
+                                entries,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
 pub fn emit_log(app: &AppHandle, server_id: &str, entry: &LogLine) {
+    if let Some(tx) = LOG_TX.get() {
+        if tx.send((server_id.to_string(), entry.clone())).is_ok() {
+            return;
+        }
+    }
     let _ = app.emit(
         "server-log",
         LogEvent {

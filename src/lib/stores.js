@@ -13,6 +13,53 @@ export const confirmState = writable(null);
 export const promptState = writable(null);
 export const activeTaskCount = writable(0);
 
+// ---------------------------------------------------------------------------
+// Batched log appends
+// ---------------------------------------------------------------------------
+// A starting Minecraft server can emit hundreds/thousands of log lines per
+// second. Updating the logs store (and re-rendering the Console) once per line
+// freezes the UI and makes switching tabs laggy, so incoming lines are queued
+// and flushed in small batches.
+const MAX_LOG_ENTRIES = 2500;
+const LOG_TRIM_THRESHOLD = 3000;
+const LOG_FLUSH_MS = 40;
+const pendingLogs = new Map();
+let logFlushTimer = null;
+
+function queueLogEntry(serverId, entry) {
+  if (!serverId || !entry) return;
+  let list = pendingLogs.get(serverId);
+  if (!list) pendingLogs.set(serverId, (list = []));
+  list.push(entry);
+  if (!logFlushTimer) {
+    logFlushTimer = setTimeout(flushPendingLogs, LOG_FLUSH_MS);
+  }
+}
+
+export function flushPendingLogs() {
+  if (logFlushTimer) {
+    clearTimeout(logFlushTimer);
+    logFlushTimer = null;
+  }
+  if (pendingLogs.size === 0) return;
+  const batches = new Map(pendingLogs);
+  pendingLogs.clear();
+  logs.update((m) => {
+    const next = { ...m };
+    for (const [serverId, entries] of batches) {
+      let list = next[serverId] ? next[serverId].slice() : [];
+      list.push(...entries);
+      if (list.length > LOG_TRIM_THRESHOLD) list = list.slice(-MAX_LOG_ENTRIES);
+      next[serverId] = list;
+    }
+    return next;
+  });
+}
+
+function clearPendingLogs(serverId) {
+  pendingLogs.delete(serverId);
+}
+
 export function parseHash() {
   const h = (typeof location !== "undefined" ? location.hash : "").replace(/^#\/?/, "");
   const parts = h.split("/").filter(Boolean).map((p) => {
@@ -101,6 +148,7 @@ export function upsertServer(cfg) {
 
 export function removeServerFromStore(id) {
   servers.update((list) => list.filter((s) => s.id !== id));
+  clearPendingLogs(id);
   runtimes.update((m) => {
     const copy = { ...m };
     delete copy[id];
@@ -214,6 +262,7 @@ export function applyStatusEvent(payload) {
     return { ...map, [serverId]: next };
   });
   if (status === "starting") {
+    clearPendingLogs(serverId);
     logs.update((m) => ({ ...m, [serverId]: [] }));
   }
   if (status === "stopped" || status === "crashed") {
@@ -248,13 +297,15 @@ export function applyStatusEvent(payload) {
 }
 
 export function applyLogEvent(payload) {
-  const { serverId, entry } = payload;
-  logs.update((m) => {
-    const list = m[serverId] || [];
-    const next = list.length > 2600 ? list.slice(-2200) : list.slice();
-    next.push(entry);
-    return { ...m, [serverId]: next };
-  });
+  if (!payload) return;
+  queueLogEntry(payload.serverId, payload.entry);
+}
+
+export function applyLogBatchEvent(payload) {
+  if (!payload || !Array.isArray(payload.entries)) return;
+  for (const entry of payload.entries) {
+    queueLogEntry(payload.serverId, entry);
+  }
 }
 
 let eventsBound = false;
@@ -265,6 +316,7 @@ export async function bindEvents() {
   eventsBound = true;
   onEvent("server-status", applyStatusEvent);
   onEvent("server-log", applyLogEvent);
+  onEvent("server-log-batch", applyLogBatchEvent);
   onEvent("server-error", (p) => {
     const name = p.serverId ? serverById(p.serverId)?.name : null;
     toast(p.message || "Something went wrong", "error", name ? `${name}: action failed` : "Action failed", 8000);

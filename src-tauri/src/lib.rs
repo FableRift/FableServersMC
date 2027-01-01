@@ -33,6 +33,7 @@ pub fn run() {
                 .map_err(|e| format!("Could not resolve app data directory: {e}"))?;
             let state = AppState::new(data_dir)?;
             app.manage(state.clone());
+            util::start_log_batcher(app.handle().clone());
             updater::cleanup_old_update_files();
 
             // Launch servers that are configured to start automatically.
