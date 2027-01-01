@@ -5,7 +5,7 @@
     Users, Globe, Play, RotateCw, Shield, ShieldOff, UserX, Ban, Archive, Boxes, SlidersHorizontal,
     Loader2, RefreshCw, Info, Clock, Rocket, Zap, CalendarClock, ChevronRight, Server as ServerIcon,
     Cloud, CloudUpload, CloudDownload, Gamepad2, ShieldAlert, CheckCircle2, XCircle, Unlink,
-    ArrowRight, Lock, WifiOff, Download,
+    ArrowRight, Lock, WifiOff, Download, AlertTriangle,
   } from "lucide-svelte";
   import Sparkline from "../../lib/components/Sparkline.svelte";
   import LoaderBadge from "../../lib/components/LoaderBadge.svelte";
