@@ -295,7 +295,7 @@
 
 <svelte:window on:keydown={onKeydown} />
 
-<div class="mx-auto flex h-full max-w-[1440px] flex-col gap-3 p-5">
+<div class="mx-auto flex h-full w-full min-w-0 max-w-[1440px] flex-col gap-3 p-5">
   <!-- Toolbar -->
   <div class="card flex shrink-0 flex-wrap items-center gap-2 px-3.5 py-2.5">
     <button class="btn-icon" disabled={!currentDir} on:click={() => openDir(parentOf(currentDir))} title="Go to parent folder"><ChevronLeft size={17} /></button>
