@@ -1,7 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import {
-    Cpu, MemoryStick, Activity, Terminal, ArrowUpRight, Copy, Check, FolderOpen, HardDrive,
+    Cpu, MemoryStick, Activity, ArrowUpRight, Copy, Check, FolderOpen, HardDrive,
     Users, Globe, Play, RotateCw, Shield, ShieldOff, UserX, Ban, Archive, Boxes, SlidersHorizontal,
     Loader2, RefreshCw, Info, Clock, Rocket, Zap, CalendarClock, ChevronRight, Server as ServerIcon,
     Cloud, CloudUpload, CloudDownload, Gamepad2, ShieldAlert, CheckCircle2, XCircle, Unlink,
@@ -11,7 +11,7 @@
   import LoaderBadge from "../../lib/components/LoaderBadge.svelte";
   import { api, copyText, pickDirectory } from "../../lib/api.js";
   import {
-    runtimes, stats, logs, meta, toast, navigate, askConfirm, formatBytes, formatUptime, formatDate,
+    runtimes, stats, meta, toast, navigate, askConfirm, formatBytes, formatUptime, formatDate,
   } from "../../lib/stores.js";
   import { cloudOverview, cloudProgress, refreshCloud } from "../../lib/cloudStore.js";
   import { loaderName, isProxy, importSourceInfo } from "../../lib/loaders.js";
@@ -43,7 +43,6 @@
   $: cpuPct = active ? Math.max(0, st.cpuPercent || 0) : 0;
   $: uptime = st.uptimeSecs ?? rt.uptimeSecs ?? 0;
   $: address = `${$meta?.localIp || "127.0.0.1"}:${server.port}`;
-  $: recentLogs = ($logs[server.id] || []).slice(-7);
   $: cloudLink = ($cloudOverview.links || []).find((l) => l.serverId === server.id) || null;
   $: cloudRemote = cloudLink ? ($cloudOverview.servers || []).find((s) => s.id === cloudLink.cloudServerId) || null : null;
   $: cloudAcct = $cloudOverview.account;
@@ -62,11 +61,6 @@
 
   onMount(() => {
     loadDisk();
-    if (($logs[server.id] || []).length === 0) {
-      api.getLogs(server.id).then((list) => {
-        logs.update((m) => ((m[server.id] || []).length > list.length ? m : { ...m, [server.id]: list }));
-      }).catch(() => {});
-    }
   });
 
   async function loadDisk() {
@@ -330,17 +324,6 @@
     navigate({ name: "server", serverId: server.id, tab });
   }
 
-  function previewClass(entry) {
-    if (entry.stream === "command") return "text-fable-300";
-    const line = entry.line || "";
-    if (/\b(ERROR|SEVERE|FATAL)\b/.test(line) || /Exception|Caused by:/.test(line)) return "text-red-400";
-    if (/\bWARN(ING)?\b/.test(line)) return "text-amberx-300";
-    if (line.includes(" joined the game")) return "text-fable-300";
-    if (line.includes(" left the game")) return "text-slate-500";
-    if (line.includes("Done (")) return "text-fable-300";
-    return "text-slate-400";
-  }
-
   const DISK_COLORS = ["#45d87c", "#38bdf8", "#c084fc", "#f6c453", "#fb923c", "#64748b", "#f472b6", "#94a3b8"];
 </script>
 
@@ -389,23 +372,6 @@
             <div><div class="text-[10.5px] uppercase tracking-wider text-slate-600">Java</div><div class="mt-0.5 truncate text-sm font-semibold text-slate-200" title={server.javaPath}>{server.javaMajor ? `Java ${server.javaMajor}` : server.javaPath}</div></div>
             <div><div class="text-[10.5px] uppercase tracking-wider text-slate-600">PID</div><div class="mt-0.5 font-mono text-sm font-semibold text-slate-200">{active && rt.pid ? rt.pid : "—"}</div></div>
           </div>
-        </div>
-
-        <!-- Console preview -->
-        <div class="card overflow-hidden">
-          <div class="flex items-center justify-between border-b border-ink-700/60 px-5 py-3.5">
-            <div class="flex items-center gap-2"><Terminal size={15} class="text-fable-400" /><h2 class="panel-title">Console</h2></div>
-            <button class="btn btn-ghost btn-sm" on:click={() => go("console")}>Open console <ChevronRight size={13} /></button>
-          </div>
-          <button class="block w-full bg-[#07090c] px-5 py-3.5 text-left font-mono text-[11.5px] leading-[1.7] transition-colors hover:bg-[#090c11]" on:click={() => go("console")}>
-            {#if recentLogs.length === 0}
-              <div class="py-5 text-center font-sans text-xs text-slate-600">{running ? "No output yet." : "Start the server to see live output here."}</div>
-            {:else}
-              {#each recentLogs as entry, i (i + "-" + (entry.line || "").slice(0, 16))}
-                <div class="truncate {previewClass(entry)}">{entry.line}</div>
-              {/each}
-            {/if}
-          </button>
         </div>
 
         <!-- Disk usage -->
